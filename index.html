@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Pixel Nightreign</title>
+<style>
+  :root {
+    --bg: #12141c;
+    --panel: #1b1e2b;
+    --ink: #e8e6df;
+    --dim: #7a7e93;
+    --accent: #f2c14e;
+    --accent2: #4ec9b0;
+    --danger: #e06c75;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Courier New", ui-monospace, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    -webkit-user-select: none;
+    user-select: none;
+    overflow: hidden;
+  }
+  #hud {
+    width: min(92vw, 720px);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+  #hud .label { color: var(--dim); text-transform: uppercase; font-size: 11px; }
+  #hud .val { color: var(--accent); font-size: 20px; }
+  #wrap {
+    position: relative;
+    width: min(92vw, 720px);
+    aspect-ratio: 3 / 1;
+    border: 2px solid #2c3040;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #0d0f16;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5);
+  }
+  canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 10px; text-align: center;
+    background: rgba(13,15,22,.82);
+    backdrop-filter: blur(2px);
+  }
+  #overlay.hidden { display: none; }
+  #overlay h1 { font-size: 28px; letter-spacing: 3px; color: var(--ink); }
+  #overlay p { color: var(--dim); font-size: 13px; line-height: 1.7; }
+  #overlay .key { color: var(--accent2); }
+  #overlay .final { color: var(--danger); font-size: 16px; }
+  #controls { width: min(92vw, 720px); font-size: 12px; color: var(--dim); text-align: center; letter-spacing: 1px; margin-bottom: 2px; }
+  #controls .k { color: var(--accent2); font-weight: bold; }
+  #tips { width: min(92vw, 720px); font-size: 11px; color: var(--dim); text-align: center; }
+</style>
+</head>
+<body>
+  <div id="hud">
+    <div><span class="label">Score</span> <span class="val" id="score">0</span></div>
+    <div><span class="label">Best</span> <span class="val" id="best" style="color:var(--accent2)">0</span></div>
+    <div><span class="label">Char</span> <span class="val" id="charName" style="color:var(--ink);font-size:14px">Wylder</span></div>
+  </div>
+
+  <div id="wrap">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <h1>PIXEL NIGHTREIGN</h1>
+      <p>
+        <span class="key">Space</span> / <span class="key">↑</span> / 点击 — 跳跃（可二段跳）<br>
+        <span class="key">S</span> — 使用技能　　<span class="key">C</span> — 切换角色
+      </p>
+      <p style="color:var(--accent)">按 Space 或点击开始</p>
+    </div>
+  </div>
+  <div id="controls"><span class="k">空格</span> 跳跃　　<span class="k">S</span> 使用技能</div>
+
+<script>
+"use strict";
+/* ============================================================================
+   PIXEL NIGHTREIGN — 可扩展的跳跳游戏骨架
+   ----------------------------------------------------------------------------
+   扩展点都在下面标了 [EXTEND]。核心思路：
+     · 角色（CHARACTERS）是配置数组，每个角色带自己的像素图和技能。
+     · 生成事件（SPAWN_EVENTS）是配置数组，障碍和坑同池按权重抽，天然互斥。
+     · 技能是挂在角色上的函数，触发时改写游戏状态。
+   加内容基本不用动引擎循环，只往这些数组里加对象。
+   ========================================================================== */
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+/* ---------------------------------------------------------------------------
+   精灵图资源
+   追踪者精灵图：3 帧横向排列，每帧 24x32（行走A / 行走B / 跳跃）。
+   base64 内嵌，无需外部文件、无需联网。
+   要换成你自己的图：替换下面 data URI，改 FW/FH，其余不用动。
+   ------------------------------------------------------------------------- */
+const SPRITES = {};
+function loadSprite(key, dataURI) {
+  const img = new Image();
+  img.src = dataURI;
+  SPRITES[key] = { img, ready: false };
+  img.onload = () => { SPRITES[key].ready = true; };
+}
+loadSprite('tracker',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAAAgCAYAAACxSj5wAAACH0lEQVR4nO2YMUjDQBiFX8XByUHEoVPpJB0kg0MJ4lAdRBcRBwURcehgM4hTEZEOUgQdRCpIJwdBJ8miKGgnCR2Dg2NwkE5OTtIlTomXNMldLgFzbd6SXi/3/Xcvl7v7A6RKFUWZoMq39w/T+j1VyAXeyyMR+J6NSDCpqUIuoz682nXLizNcQUXiM3egenhqAkCxWOyp4x2ICPyhqIH7XalBFHEbpOyUoeyU4+xLIvnDYcHtdhsAsLG57SjHpaTxAw0qSXkzOz4KAPjUriGvVe067fY4UkdF4XO9YksLczzNhOT7GlSS8p5nCQC4f3wJ2SVx+b77PxlgVan7Asipev2sM59XROEzLdLnl48AgLGJXE9dngUgMD/wiVhPoTM86x+gq2J1r2GXw5x6ReDHelCMe0tOAj9Wg7zyHNH5TNN1cnrLBLynKABoD7VIyWSS+WkuRhHVIJr7ACAv1nzPHKLz0xlEUWoQRalBFDEZ9KSeAABumhXPa1QlmU/dPt2L3E2zgvXyhX21xLsV/xc/31Ud9/nleVzJX0s3Mhvzkl0Ok0QGiWR2vr7t/1u6EQufHEN2fBTK7goaZ3cA/McQeg2qH205ysruSlgEVSTTHS+K3CzLnCAxG2TB9w+uAPwNgiUIq0imO14c4mEN7CvW0o2MLBUcB0RNf+f7HtQPkqWC+cPRjskgL7jx1XXUe7kfViQTGImd7xYLc2BmEK/Bv6DRSouMdqGsAAAAAElFTkSuQmCC');
+loadSprite('deathbird',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAAAiCAYAAACgCNxfAAADGklEQVR4nO1azWnrQBD+9HAFhoAgrsA3oUJyShMiFeTggw+vgqAmckohxrdUYIPAoBb2HZIxo3mz2h+tZGHrg4Alj9az8/PNzCoZJsD2fDHy3vfzUzbFb88dkxhhe76Ytiyu1+vDUZV7RKf8ubUCj45RI05SD88CCcqKR8uCSRxgM/z6cEQfNT2CM1ZjLSyjv2lOWZ5vDNA1fCfyy+L6zPpw7Kxxr85YasCNMUpUSeppmlMGAH0ZAHSjnMtq398LRnMA53ZyACHPN0bjf2lgcgJ9T7gnRyStARrv98nzukDPc+N2nv+tD3OqDVLfGCSrAdwofe2m65nt+WK0yZmc0ZbF9W8O0HQNwWhd0D1DGp2uY7IhSQb0RawNvEDz6O4DlwVuQz/acMmzN3S9pG2oLzVozpH3+jYjHTEFODXKfe5279HrOjdR17UBgKqqVFlt2vUxDnVCWusJpDuacOnvghYIfZM9wVfvZRCzQGsQ2rLA9/NTZstASUc+lKR6iaLGBh5NvOcPoQUtA+g+fda+90GI/hw2g2nZbRsq+Wcf3aMyoK5rIz2cipN5dI1VZEl/fs9GNVqzQOCUo73j8MmAFSlkE6BokTKhnB+KkDWH6C+N9Pb1iY+XV+f+mubUOTxsywLrw/G/E14XljmAoS0L7AFg/xdAfxBoFASwrC0Lw6d2WzZnLr4Eupwp5WO7C1sNCMVQ/WW0A2FdHIAO7wM/xpaHibZ9rgBg/+tx4KenlddzxxD9Y6iUNwpkWH6Pr7UGDGA/NxrchvpEoA1zONXc7d4HDXbb88VI4xPyfGNcw+kyB0TA5qy3r09VjrJQ64o6C/Fo7uN2Lepja0FKTKU/53dOQRrfu2pBlNFiaGcODiIM1V8ztuYUDts7jMEUVFVV5mPcIbViTITqrxVggu0fzmQt4M5INge4NlHXtRl6MDYmQvT/eHm1HiJqkG/+OJYinAC+7zO4DGVBsAMklcyVWmxIob+rfba9oNIcFZUBPF2rqvKapueEMfQPmSO47CRcPNe21Rc++hPHhw50y2FcIsRO0pMV4YW2dPwDjsWE8i0iqNcAAAAASUVORK5CYII=');
+loadSprite('duchess',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAAAgCAYAAACxSj5wAAACGUlEQVR4nO2Yv0sCYRjHv4aYiIhIiISEONgPJESiQRr6Axoao7kp+hMcHRoapanBqcnhhmhqaAiHkIgQixAROUIkjkNEQkQbzNOzU98fHrz++MKB7917n3vv+zzv8xwCSy21lImykE6UpIcOAGyGgv+ube8EiTmzxl8hgb/nix3mlc04n8igRRaRQUYpuKrktYNXIvO5M+jt286LEJrPbdDu2g8vQmg+c3coPt1phS94cMTdZUTlW2mhFTk9EcoqEflEk9b9ex0AcLu9I+fkc/fMLyQyn6kG3cRHP2gaEolPbdDFcQNniao2VtUqVLWqRYlXovGpDUpKDlMjLBqfaYsNRsAMicSn6mJAN0Uj4YDuIemr8N+vcCd2kuLqPqLxqQ1KSg5AMi/CovG5u9i41skqkfhE6XodP9RV+Eg4gNdcSTfnPPHInPoi85kyaBg+bYnEJ6pBl6kmAMDnDbCsZ6b5yz/MJmjuDdrwx4i+wPejp4bzqNv8rKksZyxGJim1T924UMgaFum5NwjomgQArbaiGeVwOInuJTao1VYgVxQAgN8X1UXA4wqRYkaqLGcsNntTe4FGo95f5IqHm88qohrUi0BPzy+3Y8e0GubTXjdTc1+kR6lQyFqsrQp6x1bAv5hFuqeuAf1t+0V4H5FBRnBrq6K7/lGSubfBINNl6593TYk/LBImVQZ5XE4otfrEc7waZE6Lz2rwL2BuMcBr5L4jAAAAAElFTkSuQmCC');
+loadSprite('ironeye',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAAAgCAYAAACxSj5wAAACKUlEQVR4nO2YMUvDQBTHX0QcpGOm0qEEKUVC6VSKk1MoDkUcpPgBRBzEqTj4AcRZHDqLSAeRDtLBoYMUKU4hSAlSMpQMIlJKyeASB0lMrk1ydzklh/lDSdJLfu/dy3t3rwUI0dPzox02Hle88//ESNL5Szjw35oE13wU6lzXGzW73qjFNsgLX8C90YGuy2tzY2enF9gc3vihJZaKQYBetFcWfiSWv0wLvm7dAgBAeaNEi+CCTx2gvf0d97xDC+GAHxigQkG2AQCOmyfud92HK/d88rYaxz9u+EQZ1LnpCk60D46azHuLJPLTXSxCgfu/k6KiKAJkTAAAyOXFhfe2W33iPoUXPlEGjY33ueNEtUCplm2lWo5dEknkEwXIeQPokZWSyI+dQQAAUkUBqaLEXliTyE8zKEJMMoiVkshPd7EIPlajmJl+d50T1SJ0E09J5hM3itubeWIjPPNDA6TrmtDv93zpd9cziJ3imR9YYrquCYWCbOu6JpjWCp2HIeKFH5lB1GQM8cBPf6wCgFyqBDagWAHS1IEwm03B+WjqgOmb19SBgDK99ljxUebhVjbyWeIMau4Wfdc4RkjlZaL24ghlXd6bkc9gB8iBn7eHAPAzCRwjuPIyUXssRMPCLpW8VHTr1BgNBW/dsio5L9NbWsZoyISPzkHKZX1rz2hsztmh/tOeN0m5rA2f5OsZVoAWwa2PsW98UfRJ5WV6a58VHxUO899kEG2AvwB7jch9xva83wAAAABJRU5ErkJggg==');
+loadSprite('hunter',
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAwCAYAAABwrHhvAAABsElEQVR4nO1XPWuEQBAdjxBShEOOK4KIiGWqlOHwIORH3B9Mdz8g9YFifVUIKWQ5gkgIh1il0hSJYi7r7s64ugTyQBhwP55v386MAP8YgDDw6zDw6yFrzIZszosnI6ALJAK8L6aqQCLgL23wlzZl6i+cUSax90LL5gAEBURSU46BfAS6QCLwcH8N0XkF0Wb19XzHFJA8sN4mEG1CWG8TAIAfMRYWdoLsnOOUodZUGnzjXLWbOvZcODYryjbeZ7l0fbQHvMUcvIWYBAZoDxyOpXwQAn+zFugEyrGqZnx8elFe17gCgwjouBGkTNhAx40gE+gmHCMERCbcZzm4jle/ZgepGcm34DZwe4+gtJ02jpOdcA+yCXVlxFE8cNlRYDQCIg9gtDGeiAblgT7Eyc5yHU+pQR1NgeYKhqs7IRGUAh9V1cbpsVCaw1gqfD+qB1RUmMSEIhVGJyBTYbJr2KfCJAREKqDzwMVMzFn0L8BTAaXAc/5m8VKw7GcFoF8F9BHwihCmOTlVYdJawFPBSDHqqjA5gVMVjJXjRgUjBLoqGG1IGEtxXbFqk6HSjjcw3pJ9AhNrnstMoyh+AAAAAElFTkSuQmCC');
+
+/* 从精灵图取帧绘制。frameIndex 选第几帧。 */
+function drawSpriteFrame(ctx, key, frameIndex, fw, fh, dx, dy, dw, dh) {
+  const s = SPRITES[key];
+  if (!s || !s.ready) return false;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(s.img, frameIndex * fw, 0, fw, fh, dx, dy, dw, dh);
+  return true;
+}
+
+/* 逻辑分辨率固定，绘制时按 CSS 尺寸缩放 → 像素风清晰 */
+const W = 720, H = 240;
+canvas.width = W;
+canvas.height = H;
+
+const GROUND_Y = 200;          // 地面 y
+const GRAVITY = 0.25;
+const JUMP_V = -7.57;
+const BASE_SPEED = 1.5;
+
+/* 能量屏障（缩圈边界）：固定在角色身后一段距离，屏幕左侧。
+   线左侧 = 圈外（毒区）：变暗 + 雾气 + 雨。线本身波动如能量屏障。 */
+const BARRIER_X = 50;          // 屏障基准 x（角色 x≈70，屏障在其身后=更左侧，角色站线右边）
+
+/* ---------------------------------------------------------------------------
+   [EXTEND] 角色定义
+   每个角色：
+     name    显示名
+     color   主色
+     skill   { name, cooldown(帧), duration(帧), onActivate(game), onTick(game) }
+     draw(ctx, x, y, w, h, frame, ducking)  自定义像素绘制
+   要加角色，push 一个新对象即可。
+   ------------------------------------------------------------------------- */
+function drawHumanoid(ctx, x, y, w, h, color, frame, ducking) {
+  // 通用像素小人：头 + 身体 + 交替摆动的腿。ducking 时压扁。
+  const px = Math.max(2, Math.floor(w / 6));   // 像素块大小
+  ctx.fillStyle = color;
+  if (ducking) {
+    // 蹲下：矮胖一团
+    ctx.fillRect(x, y + h * 0.45, w, h * 0.55);
+    ctx.fillStyle = '#0d0f16';
+    ctx.fillRect(x + w * 0.62, y + h * 0.5, px, px); // 眼
+    return;
+  }
+  const headH = h * 0.32;
+  // 头
+  ctx.fillRect(x + w * 0.25, y, w * 0.5, headH);
+  // 身体
+  ctx.fillRect(x + w * 0.3, y + headH, w * 0.4, h * 0.4);
+  // 腿（跑动摆动）
+  const swing = Math.sin(frame * 0.4) > 0;
+  ctx.fillRect(x + w * 0.3, y + headH + h * 0.4, w * 0.15, h * 0.28);
+  ctx.fillRect(x + w * 0.55, y + headH + h * 0.4, w * 0.15, h * 0.28 * (swing ? 0.6 : 1));
+  // 眼睛
+  ctx.fillStyle = '#0d0f16';
+  ctx.fillRect(x + w * 0.55, y + headH * 0.4, px, px);
+}
+
+const CHARACTERS = [
+  {
+    // 追踪者：精灵图角色（艾尔登法环：黑夜君临）· 默认初始角色
+    name: 'Wylder',
+    color: '#3a4a80',
+    sprite: 'tracker', spriteW: 24, spriteH: 32,
+    maxHP: 3,                  // 3 点血，撞障碍 -2
+    passiveSixthSense: true,   // 被动·第六感：免疫一次致死伤害，经赐福恢复（上限1）
+    // 无主动技能
+    draw(ctx, x, y, w, h, frame, ducking) {
+      // 帧选择：跳跃中用跳跃帧(2)，地面用行走帧(0/1)交替；蹲下时压扁绘制
+      let fi;
+      if (game && !game.player.onGround) fi = 2;
+      else fi = (Math.floor(frame / 8) % 2);   // 每8帧换脚
+      const drawH = ducking ? h * 0.6 : h;
+      const drawY = ducking ? y + h * 0.4 : y;
+      // 精灵图按角色碰撞盒等比放大绘制；未加载完成时回退到方块小人
+      if (!drawSpriteFrame(ctx, this.sprite, fi, this.spriteW, this.spriteH, x - 3, drawY, w + 6, drawH)) {
+        drawHumanoid(ctx, x, y, w, h, this.color, frame, ducking);
+      }
+    }
+  },
+  {
+    // 铁眼（黑夜君临角色）· 3 血，充能式短暂无敌
+    name: 'IronEye',
+    color: '#4ec9b0',
+    maxHP: 3,                  // 和 Wylder 一样 3 血
+    skill: {
+      name: 'Guard',           // 短暂无敌，免疫一次伤害（不免掉坑）
+      charges: 2,              // 2 层充能
+      cooldown: 720,          // 每层充能 12 秒 CD（60fps×12）
+      duration: 90,           // 无敌持续帧（1.5秒）
+      // 充能式：不用 onActivate/onTick/onEnd，改由 useSkill 直接控制 invuln
+      onActivate(g) { g.invuln = true; },
+      onEnd(g)      { g.invuln = false; }
+    },
+    sprite: 'ironeye', spriteW: 24, spriteH: 32,
+    draw(ctx, x, y, w, h, frame, ducking) {
+      // 帧选择：跳跃中用跳跃帧(2)，地面用行走帧(0/1)交替
+      let fi;
+      if (game && !game.player.onGround) fi = 2;
+      else fi = (Math.floor(frame / 8) % 2);   // 每8帧换脚
+      if (!drawSpriteFrame(ctx, this.sprite, fi, this.spriteW, this.spriteH, x - 3, y, w + 6, h)) {
+        drawHumanoid(ctx, x, y, w, h, this.color, frame, ducking);  // 加载未完成时回退
+      }
+    }
+  },
+  {
+    // 女爵（黑夜君临角色）· 纯被动：连续闪避（Magnificent Pose 官方技能名）
+    // 无主动技能——上手门槛低，纯拼二段跳的时机精度。
+    name: 'Duchess',
+    color: '#7fd0ee',   // 浅蓝色主题（特效同色系）
+    passiveDoubleDodge: true,   // 第二跳=第二次闪避：力度更强、带短暂无敌帧
+    sprite: 'duchess', spriteW: 24, spriteH: 32,
+    draw(ctx, x, y, w, h, frame, ducking) {
+      // 帧选择：跳跃中用跳跃帧(2)，地面用行走帧(0/1)交替
+      let fi;
+      if (game && !game.player.onGround) fi = 2;
+      else fi = (Math.floor(frame / 8) % 2);   // 每8帧换脚
+      if (!drawSpriteFrame(ctx, this.sprite, fi, this.spriteW, this.spriteH, x - 3, y, w + 6, h)) {
+        drawHumanoid(ctx, x, y, w, h, this.color, frame, ducking);  // 加载未完成时回退
+      }
+    }
+  }
+];
+
+/* ---------------------------------------------------------------------------
+   [EXTEND] 生成事件池 SPAWN_EVENTS
+   ----------------------------------------------------------------------------
+   每一拍生成器按 weight 抽中一项并调用它的 spawn(game, x)。因为障碍和坑同在
+   一个池里、每拍只抽一个，二者天然互斥，不会重叠。
+   一项事件包含：
+     id, weight(权重), spawn(game, x)  —— x 是生成位置（屏幕右侧外）
+   障碍类事件额外带 w/h/yOffset/hitInset/draw（供渲染与碰撞用），
+   但这些是障碍自己的细节，生成器不关心。
+   加新东西（会动的障碍、掉落物、坑…）= 往这里加一项，写它的 spawn。
+   ------------------------------------------------------------------------- */
+
+/* 障碍绘制/属性表：draw 与碰撞逻辑引用它 */
+const OBSTACLE_DEFS = {
+  cactus_low: {
+    w: 22, h: 32, yOffset: 0,
+    draw(ctx, x, y, w, h) {
+      ctx.fillStyle = '#3ba676';
+      ctx.fillRect(x + w * 0.35, y, w * 0.3, h);
+      ctx.fillRect(x, y + h * 0.35, w * 0.35, w * 0.3);
+      ctx.fillRect(x + w * 0.65, y + h * 0.25, w * 0.35, w * 0.3);
+    }
+  },
+  cactus_high: {
+    w: 26, h: 60, yOffset: 0,
+    draw(ctx, x, y, w, h) {
+      ctx.fillStyle = '#2f8f63';
+      ctx.fillRect(x + w * 0.35, y, w * 0.3, h);
+      ctx.fillRect(x, y + h * 0.25, w * 0.35, w * 0.28);
+      ctx.fillRect(x + w * 0.65, y + h * 0.15, w * 0.35, w * 0.28);
+      ctx.fillRect(x + w * 0.65, y + h * 0.5, w * 0.35, w * 0.28);
+    }
+  },
+  block: {
+    w: 34, h: 30, yOffset: 0,
+    draw(ctx, x, y, w, h) {
+      ctx.fillStyle = '#8a6f47';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#6b552f';
+      ctx.fillRect(x + 3, y + 3, w - 6, 4);
+    }
+  },
+  bird: {
+    // 死亡仪式鸟（艾尔登法环 boss）：悬空障碍，站在地面可从下方穿过，别跳到它高度。
+    w: 54, h: 38, yOffset: 52,
+    hitInset: { top: 14, right: 20, bottom: 4, left: 6 },
+    draw(ctx, x, y, w, h) {
+      const fi = Math.floor(Date.now() / 200) % 2;
+      if (!drawSpriteFrame(ctx, 'deathbird', fi, 48, 34, x, y, w, h)) {
+        ctx.fillStyle = '#2a2c34';
+        ctx.fillRect(x + w * 0.3, y + h * 0.3, w * 0.5, h * 0.4);
+      }
+    }
+  },
+  hunter: {
+    // 铃珠猎人（艾尔登法环 boss）：地面障碍，高度类似大仙人掌。
+    // 精灵图 32x48 单帧；宽按 2:3 比例配到 40。
+    w: 40, h: 60, yOffset: 0,
+    // 判定盒收到躯干：右下那把斜拖的大剑是大片空白，别让玩家撞到剑影就死
+    hitInset: { top: 2, right: 14, bottom: 0, left: 8 },
+    draw(ctx, x, y, w, h) {
+      if (!drawSpriteFrame(ctx, 'hunter', 0, 32, 48, x, y, w, h)) {
+        ctx.fillStyle = '#4a2a26';
+        ctx.fillRect(x + w * 0.25, y, w * 0.5, h);
+      }
+    }
+  }
+};
+
+/* 把一个障碍事件放进世界的通用动作 */
+function spawnObstacleOf(defKey, game, x) {
+  const d = OBSTACLE_DEFS[defKey];
+  game.obstacles.push({
+    type: { id: defKey, ...d }, x,
+    y: GROUND_Y - d.h - d.yOffset,
+    w: d.w, h: d.h
+  });
+}
+
+/* 悬崖参数 */
+const CLIFF_MIN = 34;   // 最窄缺口（轻松一跳过）
+const CLIFF_MAX = 62;   // 最宽缺口（需把握时机，但单跳可过）
+
+/* 赐福（回血柱）参数：金色发光小柱，比矮仙人掌(32)矮；
+   碰撞箱上下拉高到远超二段跳，躲不掉，但不满屏。无伤害，进入即回满血。 */
+const GRACE_W = 16;                  // 柱子宽
+const GRACE_H = 26;                  // 柱子视觉高度（比矮仙人掌32矮）
+const GRACE_TOP = GROUND_Y - 150;    // 碰撞箱顶部（离地150，远超二段跳~110）
+
+const SPAWN_EVENTS = [
+  // 空：留白一拍
+  { id: 'empty', weight: 3, spawn() {} },
+  // 障碍（撞到死）
+  { id: 'cactus_low',  weight: 5, spawn(g, x) { spawnObstacleOf('cactus_low',  g, x); } },
+  { id: 'cactus_high', weight: 3, spawn(g, x) { spawnObstacleOf('cactus_high', g, x); } },
+  { id: 'block',       weight: 3, spawn(g, x) { spawnObstacleOf('block',       g, x); } },
+  { id: 'bird',        weight: 2, spawn(g, x) { spawnObstacleOf('bird',        g, x); } },
+  { id: 'hunter',      weight: 2, noRepeat: true, spawn(g, x) { spawnObstacleOf('hunter', g, x); } },
+  // 悬崖（掉下去死）—— 与障碍并列，同一拍只出一个，故永不重叠。
+  // 权重设小一点，避免坑太频繁。
+  { id: 'cliff', weight: 2, spawn(g, x) {
+      const w = CLIFF_MIN + Math.random() * (CLIFF_MAX - CLIFF_MIN);
+      g.cliffs.push({ x, w });
+    }
+  },
+  // 赐福（回血柱）—— 无伤害，进入即回满血 + 恢复第六感。权重 1。
+  { id: 'grace', weight: 1, spawn(g, x) {
+      g.graces.push({ x, used: false });
+    }
+  }
+];
+
+/* ---------------------- 游戏状态 ---------------------- */
+let game = null;
+function newGame() {
+  return {
+    running: false, over: false,
+    t: 0, score: 0,
+    speed: BASE_SPEED, baseSpeed: BASE_SPEED, gravityMul: 1,
+    charIndex: 0,
+    player: { x: 100, y: GROUND_Y - 44, w: 30, h: 44, vy: 0, onGround: true, jumps: 0 },
+    obstacles: [],
+    cliffs: [],                 // 悬崖：地面缺口 { x, w }
+    graces: [],                 // 赐福：回血柱 { x }
+    spawnTimer: 60,
+    falling: false,            // 是否正在坠崖（播放坠落动画）
+    fallTimer: 0,
+    // HP 系统
+    hp: 1, maxHP: 1,           // 由 initCharStats() 按角色设定
+    hurtTimer: 0,              // 受伤无敌帧
+    senseCharge: 0,            // 第六感剩余次数（被动角色为1）
+    hasSense: false,           // 当前角色是否有第六感被动
+    // 技能运行时
+    skillActive: false, skillTimer: 0, skillCooldown: 0,
+    invuln: false, shielded: false,
+    // 充能式技能（如 IronEye）：每个元素是该层剩余CD帧，0=就绪
+    charges: [], guardTimer: 0,
+    dodging: false,   // 女爵被动：二段跳期间（起跳到落地）全程无敌
+    dodgeLanding: 0,  // 落地缓冲：dodging结束后再宽限几帧，避免落地瞬间被蹭到
+    // 特效
+    shake: 0, particles: []
+  };
+}
+
+const best = { v: Number(localStorage ? 0 : 0) };  // localStorage 在 artifact 中不可用，用内存
+let bestScore = 0;
+
+/* 按当前角色设定 HP 与被动 */
+function initCharStats(g) {
+  const char = CHARACTERS[g.charIndex];
+  g.maxHP = char.maxHP || 1;      // 未指定血量的角色默认 1（撞一下即死，保持原行为）
+  g.hp = g.maxHP;
+  g.hasSense = !!char.passiveSixthSense;
+  g.senseCharge = g.hasSense ? 1 : 0;   // 第六感上限 1
+  // 充能式技能：初始化每层 CD 为 0（就绪）
+  if (char.skill && char.skill.charges) {
+    g.charges = new Array(char.skill.charges).fill(0);
+  } else {
+    g.charges = [];
+  }
+  g.guardTimer = 0;
+}
+
+/* ---------------------- 输入 ---------------------- */
+function jump() {
+  if (!game.running) { start(); return; }
+  const p = game.player;
+  const char = CHARACTERS[game.charIndex];
+  if (p.jumps < 2) {                 // 二段跳
+    const isSecond = p.jumps === 1;
+    const hasDodge = char.passiveDoubleDodge;
+    // 女爵：第二跳（第二次闪避）力度更强、移动距离更远，并且从起跳到落地全程无敌
+    const mul = isSecond ? (hasDodge ? 1.15 : 1.05) : 1;
+    p.vy = JUMP_V * mul;
+    p.onGround = false;
+    p.jumps++;
+    if (isSecond && hasDodge) {
+      game.dodging = true;   // 落地时在物理里自动关闭
+      spawnParticles(p.x + 15, p.y + p.h / 2, char.color, 16);   // 闪避触发特效
+    }
+  }
+}
+function useSkill() {
+  const char = CHARACTERS[game.charIndex];
+  if (!char.skill || !game.running) return;
+  const skill = char.skill;
+
+  if (skill.charges) {
+    // 充能式（IronEye）：2-B 规则——无敌中不能再放；需有就绪充能
+    if (game.guardTimer > 0) return;                 // 前一段无敌还没结束
+    const slot = game.charges.findIndex(cd => cd <= 0);  // 找一层就绪充能
+    if (slot === -1) return;                         // 两层都在CD
+    game.charges[slot] = skill.cooldown;             // 这层立刻开始独立转CD
+    game.guardTimer = skill.duration;                // 进入短暂无敌
+    skill.onActivate(game);
+    spawnParticles(game.player.x + 15, game.player.y + 20, char.color, 14);
+    return;
+  }
+
+  // 传统单CD技能（其他非充能式主动技能角色，如有）
+  if (game.skillCooldown > 0 || game.skillActive) return;
+  game.skillActive = true;
+  game.skillTimer = skill.duration;
+  game.skillCooldown = skill.cooldown;
+  skill.onActivate(game);
+  spawnParticles(game.player.x + 15, game.player.y + 20, char.color, 14);
+}
+
+function switchChar() {
+  if (game.running) return;          // 只在未开始/结束时切换
+  game.charIndex = (game.charIndex + 1) % CHARACTERS.length;
+  initCharStats(game);               // 更新血量/第六感预览
+  updateHud();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+  else if (e.code === 'KeyS') useSkill();
+  else if (e.code === 'KeyC') switchChar();
+});
+canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
+
+/* ---------------------- 特效 ---------------------- */
+function spawnParticles(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    game.particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 6,
+      vy: (Math.random() - 0.5) * 6 - 2,
+      life: 20 + Math.random() * 15, color
+    });
+  }
+}
+
+/* ---------------------- 统一事件生成 ----------------------
+   按权重从 SPAWN_EVENTS 抽一项并执行其 spawn。障碍和坑同池，每拍只出一个，
+   天然互斥、永不重叠——不再需要任何防重叠检查。
+   带 noRepeat 的事件（如铃珠猎人）不会连续出现两次：若上一拍就是它，
+   本次抽中会把它从候选里剔除、重抽，避免连续刷同一个。 */
+let lastEventId = null;
+function pickEvent(exclude) {
+  const pool = exclude
+    ? SPAWN_EVENTS.filter(e => e.id !== exclude)
+    : SPAWN_EVENTS;
+  const total = pool.reduce((s, e) => s + e.weight, 0);
+  let r = Math.random() * total, pick = pool[0];
+  for (const e of pool) { if ((r -= e.weight) <= 0) { pick = e; break; } }
+  return pick;
+}
+function spawnEvent() {
+  let pick = pickEvent(null);
+  // 若抽中的事件禁止连续、且上一拍就是它 → 剔除它重抽一次
+  if (pick.noRepeat && pick.id === lastEventId) {
+    pick = pickEvent(pick.id);
+  }
+  lastEventId = pick.id;
+  pick.spawn(game, W + 20);
+}
+
+/* ---------------------- 碰撞 ----------------------
+   支持每种障碍可选 hitInset {top,right,bottom,left}：
+   把碰撞盒从绘制盒往内收，避开精灵图的透明区域（如死亡鸟张开的翼），
+   让判定贴合实体部分，不至于撞到空气就死。 */
+function obstacleHitbox(o) {
+  const ins = o.type.hitInset;
+  if (!ins) return o;
+  return {
+    x: o.x + (ins.left || 0),
+    y: o.y + (ins.top || 0),
+    w: o.w - (ins.left || 0) - (ins.right || 0),
+    h: o.h - (ins.top || 0) - (ins.bottom || 0)
+  };
+}
+function hit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/* ---------------------- 主循环 ---------------------- */
+function update() {
+  const g = game;
+  if (!g.running) return;
+  g.t++;
+  g.score += 0.15;
+  g.speed = g.baseSpeed + g.score * 0.0008;  // 随分数缓慢加速（更平缓）
+  g.baseSpeed = BASE_SPEED + g.score * 0.0008;
+
+  // 技能计时
+  const skill = CHARACTERS[g.charIndex].skill;
+  if (skill && skill.charges) {
+    // 充能式：各层CD独立倒计时；无敌窗口结束则关闭 invuln
+    for (let i = 0; i < g.charges.length; i++) {
+      if (g.charges[i] > 0) g.charges[i]--;
+    }
+    if (g.guardTimer > 0) {
+      if (--g.guardTimer <= 0) skill.onEnd(g);       // 无敌结束
+    }
+  } else if (g.skillActive) {
+    skill.onTick && skill.onTick(g);
+    if (--g.skillTimer <= 0) { g.skillActive = false; skill.onEnd(g); }
+  }
+  if (g.skillCooldown > 0) g.skillCooldown--;
+
+  // 若正在坠崖：只往下掉，播放动画，到底后结束
+  const p = g.player;
+  if (g.falling) {
+    p.vy += GRAVITY * g.gravityMul;
+    p.y += p.vy;
+    p.x -= g.speed * 0.5;          // 坠落时略微后飘，强调掉下去
+    g.fallTimer++;
+    if (g.fallTimer > 42 || p.y > H + 40) { gameOver(); return; }
+  } else {
+    // 正常物理
+    p.vy += GRAVITY * g.gravityMul;
+    p.y += p.vy;
+    const groundY = GROUND_Y - p.h;
+    // 判断脚下是否踩空（脚中心明显落在缺口内才算，崖边缘有宽容）
+    const footCenter = p.x + p.w / 2;
+    const EDGE = 8;   // 边缘宽容：站在崖沿 8px 内不算踩空
+    const overCliff = g.cliffs.some(c => footCenter > c.x + EDGE && footCenter < c.x + c.w - EDGE);
+    if (p.y >= groundY) {
+      if (overCliff) {
+        g.falling = true; g.fallTimer = 0;   // 踩空 → 开始坠落
+        p.onGround = false;
+      } else {
+        p.y = groundY; p.vy = 0; p.onGround = true; p.jumps = 0;
+        if (g.dodging) g.dodgeLanding = 10;   // 落地缓冲：再宽限10帧，避免蹭到障碍
+        g.dodging = false;   // 安全落地：女爵的闪避无敌结束
+      }
+    }
+    p.h = 44;   // 固定角色高度
+  }
+
+  // 生成事件（障碍/坑/空 同一个计时器、同一个权重池）
+  // 间隔加长了一些：给慢节奏留足反应，也让坑和障碍之间空得更开。
+  if (--g.spawnTimer <= 0) {
+    spawnEvent();
+    g.spawnTimer = Math.max(90, 160 - g.score * 0.03) + Math.random() * 60;
+  }
+
+  // 悬崖移动
+  for (let i = g.cliffs.length - 1; i >= 0; i--) {
+    const c = g.cliffs[i];
+    c.x -= g.speed;
+    if (c.x + c.w < 0) g.cliffs.splice(i, 1);
+  }
+
+  // 移动 + 碰撞
+  const HURT_IFRAMES = 40;   // 受伤后无敌帧，避免卡在障碍里连续掉血
+  const OBSTACLE_DMG = 2;    // 撞障碍扣血
+  for (let i = g.obstacles.length - 1; i >= 0; i--) {
+    const o = g.obstacles[i];
+    o.x -= g.speed;
+    if (o.x + o.w < 0) { g.obstacles.splice(i, 1); continue; }
+    if (g.falling) continue;   // 坠落中不再判定障碍
+    if (g.invuln || g.hurtTimer > 0 || g.dodging || g.dodgeLanding > 0) continue;   // 冲刺无敌 / 受伤无敌 / 闪避无敌（含落地缓冲）期间免疫
+    if (hit(p, obstacleHitbox(o))) {
+      if (g.shielded) {                       // 护盾（其他角色主动技能）抵消一次
+        g.shielded = false; g.skillActive = false;
+        spawnParticles(o.x, o.y, '#e06c75', 20);
+        g.obstacles.splice(i, 1);
+        continue;
+      }
+      // 扣血
+      g.hp -= OBSTACLE_DMG;
+      g.hurtTimer = HURT_IFRAMES;
+      g.shake = 6;
+      spawnParticles(p.x + 15, p.y + 20, '#e06c75', 14);
+      if (g.hp <= 0) {
+        // 致死：第六感免死一次
+        if (g.senseCharge > 0) {
+          g.senseCharge--;
+          g.hp = 1;                           // 第六感救回，保留 1 血
+          spawnParticles(p.x + 15, p.y + 10, '#7fd0ff', 26);  // 蓝色·第六感触发
+          g.shake = 10;
+        } else {
+          gameOver();
+          return;
+        }
+      }
+    }
+  }
+
+  // 受伤无敌帧递减
+  if (g.hurtTimer > 0) g.hurtTimer--;
+  if (g.dodgeLanding > 0) g.dodgeLanding--;
+
+  // 赐福（回血柱）移动 + 触发
+  for (let i = g.graces.length - 1; i >= 0; i--) {
+    const gr = g.graces[i];
+    gr.x -= g.speed;
+    if (gr.x + GRACE_W < 0) { g.graces.splice(i, 1); continue; }
+    if (g.falling) continue;
+    // 赐福碰撞箱：上下拉高，躲不掉
+    const box = { x: gr.x, y: GRACE_TOP, w: GRACE_W, h: GROUND_Y - GRACE_TOP };
+    if (hit(p, box)) {
+      // 回满血 + 恢复第六感（有被动时补到上限1）
+      g.hp = g.maxHP;
+      if (g.hasSense) g.senseCharge = 1;
+      if (!gr.used) {
+        gr.used = true;                       // 只触发一次特效
+        spawnParticles(gr.x + GRACE_W / 2, GROUND_Y - 30, '#ffd86b', 30);  // 金色回血特效
+      }
+    }
+  }
+
+  // 粒子
+  for (let i = g.particles.length - 1; i >= 0; i--) {
+    const pt = g.particles[i];
+    pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.3; pt.life--;
+    if (pt.life <= 0) g.particles.splice(i, 1);
+  }
+  if (g.shake > 0) g.shake--;
+
+  updateHud();
+}
+
+/* ---------------------- 赐福（回血柱）绘制 ----------------------
+   金色发光小柱立在地面，上方一道渐隐的金色光束暗示"进入即回血"的范围。
+   ------------------------------------------------------------------------- */
+function drawGrace(ctx, gr, t) {
+  const x = gr.x, cx = x + GRACE_W / 2;
+  const pulse = 0.6 + 0.4 * Math.sin(t * 0.12);   // 呼吸发光
+
+  // 上方光束（渐隐，暗示碰撞范围但不满屏、不刺眼）
+  const beam = ctx.createLinearGradient(0, GRACE_TOP, 0, GROUND_Y);
+  beam.addColorStop(0, 'rgba(255,216,107,0)');
+  beam.addColorStop(1, `rgba(255,216,107,${0.12 * pulse})`);
+  ctx.fillStyle = beam;
+  ctx.fillRect(x + 2, GRACE_TOP, GRACE_W - 4, GROUND_Y - GRACE_TOP);
+
+  // 柱身
+  const py = GROUND_Y - GRACE_H;
+  ctx.fillStyle = '#c99a3a';
+  ctx.fillRect(x + 4, py, GRACE_W - 8, GRACE_H);
+  ctx.fillStyle = '#ffd86b';                       // 亮面
+  ctx.fillRect(x + 4, py, 3, GRACE_H);
+  // 顶端光点
+  ctx.fillStyle = `rgba(255,240,190,${pulse})`;
+  ctx.fillRect(x + 3, py - 3, GRACE_W - 6, 4);
+  // 外辉光
+  ctx.fillStyle = `rgba(255,216,107,${0.25 * pulse})`;
+  ctx.fillRect(x, py - 2, GRACE_W, GRACE_H + 4);
+}
+
+
+function barrierX(g) {
+  // 基准位置 + 缓慢呼吸，让屏障不是死板竖线
+  return BARRIER_X + Math.sin(g.t * 0.02) * 3;
+}
+
+function drawStorm(ctx, g) {
+  const bx = barrierX(g);
+
+  // ── 1) 圈外（屏障左侧）变暗 + 蓝紫雾气 ──
+  const fog = ctx.createLinearGradient(0, 0, bx, 0);
+  fog.addColorStop(0,   'rgba(30,40,80,0.55)');   // 最左最浓
+  fog.addColorStop(0.7, 'rgba(40,55,100,0.35)');
+  fog.addColorStop(1,   'rgba(60,90,150,0.05)');  // 贴近屏障渐隐
+  ctx.fillStyle = fog;
+  ctx.fillRect(0, 0, bx, H);
+  // 叠一层压暗
+  ctx.fillStyle = 'rgba(5,8,20,0.35)';
+  ctx.fillRect(0, 0, bx, H);
+
+  // ── 2) 雨（只在圈外，斜向下） ──
+  ctx.strokeStyle = 'rgba(150,180,235,0.5)';
+  ctx.lineWidth = 1.5;
+  const rainT = g.t * 6;                 // 雨下落相位
+  ctx.beginPath();
+  for (let i = 0; i < 60; i++) {
+    // 用 i 做伪随机分布，随时间循环下落
+    const seedX = (i * 137.5) % (bx + 10);
+    const seedYbase = (i * 91.7) % (H + 20);
+    const y = (seedYbase + rainT) % (H + 20) - 10;
+    const x = seedX - y * 0.25;           // 斜向：越往下越偏左
+    if (x < 0 || x > bx) continue;
+    const len = 8 + (i % 3) * 3;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - len * 0.25, y + len);
+  }
+  ctx.stroke();
+
+  // ── 3) 能量屏障线（波动，收敛一些） ──
+  // 多段正弦叠加 → 抖动感；外层辉光 + 内层亮芯
+  const segs = 40;
+  function barrierPath() {
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const y = (H / segs) * i;
+      const wob = Math.sin(y * 0.08 + g.t * 0.18) * 2.4
+                + Math.sin(y * 0.21 + g.t * 0.31) * 1.4
+                + Math.sin(y * 0.5  + g.t * 0.5)  * 0.7;
+      const x = bx + wob;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+  }
+  // 外辉光
+  ctx.strokeStyle = 'rgba(70,130,220,0.15)';
+  ctx.lineWidth = 7;
+  barrierPath(); ctx.stroke();
+  // 中层
+  ctx.strokeStyle = 'rgba(80,150,230,0.4)';
+  ctx.lineWidth = 3;
+  barrierPath(); ctx.stroke();
+  // 亮芯
+  ctx.strokeStyle = 'rgba(170,205,245,0.7)';
+  ctx.lineWidth = 1.3;
+  barrierPath(); ctx.stroke();
+}
+
+function render() {
+  const g = game;
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (g.shake > 0) ctx.translate((Math.random()-.5)*g.shake, (Math.random()-.5)*g.shake);
+
+  // 背景网格地平线
+  ctx.fillStyle = '#0d0f16';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#20242f';
+  ctx.lineWidth = 1;
+  const scroll = (g.t * (g.speed || BASE_SPEED)) % 40;
+  for (let x = -scroll; x < W; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, GROUND_Y); ctx.lineTo(x + 20, H); ctx.stroke();
+  }
+
+  // 缩圈跑毒：圈外雾气/变暗 + 雨 + 能量屏障（画在地面/角色之后，作为背景层）
+  drawStorm(ctx, g);
+
+  // 地面（在悬崖缺口处断开）
+  ctx.fillStyle = '#2c3040';
+  // 收集缺口区间并按 x 排序
+  const gaps = g.cliffs.map(c => [c.x, c.x + c.w]).sort((a, b) => a[0] - b[0]);
+  let cursor = 0;
+  for (const [gx0, gx1] of gaps) {
+    const s = Math.max(0, gx0), e = Math.min(W, gx1);
+    if (s > cursor) ctx.fillRect(cursor, GROUND_Y, s - cursor, 3);   // 缺口前的地面
+    // 崖壁：缺口两侧向下画一小段，强调是坑
+    ctx.fillStyle = '#23262f';
+    if (gx0 >= 0 && gx0 <= W) ctx.fillRect(gx0 - 3, GROUND_Y, 3, 22);
+    if (gx1 >= 0 && gx1 <= W) ctx.fillRect(gx1, GROUND_Y, 3, 22);
+    ctx.fillStyle = '#2c3040';
+    cursor = Math.max(cursor, e);
+  }
+  if (cursor < W) ctx.fillRect(cursor, GROUND_Y, W - cursor, 3);     // 剩余地面
+
+  // 赐福（回血柱）：金色发光小柱 + 上方光束暗示碰撞范围
+  for (const gr of g.graces) drawGrace(ctx, gr, g.t);
+
+  // 障碍
+  for (const o of g.obstacles) o.type.draw(ctx, o.x, o.y, o.w, o.h);
+
+  // 玩家
+  const char = CHARACTERS[g.charIndex];
+  const p = g.player;
+  if (g.shielded) {                    // 护盾光圈
+    ctx.strokeStyle = 'rgba(224,108,117,.7)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(p.x - 4, p.y - 4, p.w + 8, p.h + 8);
+  }
+  if (g.dodging) {                     // 女爵闪避中：更快的闪烁 + 淡淡的色环，视觉上区别于普通无敌
+    ctx.strokeStyle = `rgba(127,208,238,${0.5 + 0.3 * Math.sin(g.t * 0.6)})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(p.x - 3, p.y - 3, p.w + 6, p.h + 6);
+  }
+  const flicker = g.dodging ? (Math.floor(g.t / 2) % 2) : (Math.floor(g.t / 4) % 2);  // 闪避时闪得更快
+  if ((g.invuln || g.hurtTimer > 0 || g.dodging || g.dodgeLanding > 0) && flicker) ctx.globalAlpha = 0.4;
+  char.draw(ctx, p.x, p.y, p.w, p.h, g.t, false);
+  ctx.globalAlpha = 1;
+
+  // 粒子
+  for (const pt of g.particles) {
+    ctx.fillStyle = pt.color;
+    ctx.globalAlpha = Math.max(0, pt.life / 30);
+    ctx.fillRect(pt.x, pt.y, 3, 3);
+  }
+  ctx.globalAlpha = 1;
+
+  // 技能 HUD（右上角）
+  if (g.running && char.skill) {
+    const skill = char.skill;
+    if (skill.charges) {
+      // 充能式：画 N 个小充能条（每层独立CD）
+      const pw = 28, ph = 5, gap = 6;
+      const totalW = skill.charges * pw + (skill.charges - 1) * gap;
+      const startX = W - totalW - 12;
+      for (let i = 0; i < skill.charges; i++) {
+        const px = startX + i * (pw + gap);
+        const cd = g.charges[i] || 0;
+        const ready = cd <= 0;
+        ctx.fillStyle = ready ? char.color : '#3a3e4c';
+        const frac = ready ? 1 : 1 - cd / skill.cooldown;
+        ctx.fillRect(px, 12, pw * frac, ph);
+        ctx.strokeStyle = '#3a3e4c'; ctx.strokeRect(px, 12, pw, ph);
+      }
+      const readyCount = g.charges.filter(cd => cd <= 0).length;
+      ctx.fillStyle = '#7a7e93'; ctx.font = '9px monospace';
+      ctx.fillText(skill.name.toUpperCase() + (readyCount > 0 && g.guardTimer <= 0 ? ' [S]' : ''), startX, 30);
+    } else {
+      // 传统单CD条
+      const ready = g.skillCooldown <= 0 && !g.skillActive;
+      ctx.fillStyle = ready ? char.color : '#3a3e4c';
+      const bw = 60, frac = ready ? 1 : 1 - g.skillCooldown / skill.cooldown;
+      ctx.fillRect(W - bw - 12, 12, bw * frac, 5);
+      ctx.strokeStyle = '#3a3e4c'; ctx.strokeRect(W - bw - 12, 12, bw, 5);
+      ctx.fillStyle = '#7a7e93'; ctx.font = '9px monospace';
+      ctx.fillText(skill.name.toUpperCase() + (ready ? ' [S]' : ''), W - bw - 12, 30);
+    }
+  }
+
+  // HP 血球（左上角）：满血实心红球，失血空球
+  if (g.running || g.over) {
+    const r = 6, gap = 6, ox = 14, oy = 16;
+    for (let i = 0; i < g.maxHP; i++) {
+      const cx = ox + i * (r * 2 + gap) + r, cy = oy + r;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (i < g.hp) {
+        ctx.fillStyle = '#e0555f'; ctx.fill();
+        ctx.fillStyle = 'rgba(255,180,190,0.7)';      // 高光
+        ctx.beginPath(); ctx.arc(cx - 2, cy - 2, r * 0.35, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.strokeStyle = '#5a3a3e'; ctx.lineWidth = 1.5; ctx.stroke();  // 空球
+      }
+    }
+    // 第六感指示（血球右侧一颗蓝色菱形，充能时亮）
+    if (g.hasSense) {
+      const sx = ox + g.maxHP * (r * 2 + gap) + 8, sy = oy + r;
+      ctx.save();
+      ctx.translate(sx + r, sy); ctx.rotate(Math.PI / 4);
+      if (g.senseCharge > 0) {
+        ctx.fillStyle = '#7fd0ff';
+        ctx.fillRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
+        ctx.fillStyle = 'rgba(200,240,255,0.8)';
+        ctx.fillRect(-r * 0.7, -r * 0.7, r * 0.5, r * 0.5);
+      } else {
+        ctx.strokeStyle = '#3a5a70'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4);
+      }
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+function loop() {
+  update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+/* ---------------------- 状态切换 ---------------------- */
+const overlay = document.getElementById('overlay');
+function start() {
+  const keepChar = game ? game.charIndex : 0;
+  game = newGame();
+  game.charIndex = keepChar;
+  initCharStats(game);   // 按角色设定 HP / 第六感
+  game.running = true;
+  lastEventId = null;   // 重置防连续状态
+  overlay.classList.add('hidden');
+  updateHud();
+}
+function gameOver() {
+  game.running = false; game.over = true;
+  game.shake = 8;
+  spawnParticles(game.player.x + 15, game.player.y + 20, '#e06c75', 24);
+  bestScore = Math.max(bestScore, Math.floor(game.score));
+  overlay.classList.remove('hidden');
+  overlay.innerHTML =
+    '<h1>GAME OVER</h1>' +
+    '<p class="final">Score ' + Math.floor(game.score) + '　·　Best ' + bestScore + '</p>' +
+    '<p><span class="key">Space</span> / 点击 重新开始<br><span class="key">C</span> 切换角色</p>';
+  updateHud();
+}
+function updateHud() {
+  document.getElementById('score').textContent = Math.floor(game.score);
+  document.getElementById('best').textContent = bestScore;
+  document.getElementById('charName').textContent = CHARACTERS[game.charIndex].name;
+  document.getElementById('charName').style.color = CHARACTERS[game.charIndex].color;
+}
+
+/* ---------------------- 启动 ---------------------- */
+game = newGame();
+initCharStats(game);
+updateHud();
+loop();
+</script>
+</body>
+</html>
